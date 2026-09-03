@@ -3,10 +3,16 @@
 
 import errno
 import hashlib
+import hmac
 import numpy as np
+import os
 from os import makedirs
 from os.path import exists, expanduser, isfile, join
 import pickle
+import shutil
+import tarfile
+import urllib.parse
+import urllib.request
 from PIL import Image
 from torch.utils.data import Dataset
 from torchvision import datasets, transforms
@@ -44,15 +50,14 @@ class CIFAR100Loader(DatasetLoader):
         return np.asarray(data), np.asarray(targets)
 
     def _download(self):
-        import tarfile
         filename = 'cifar-100-python.tar.gz'
         download_url(
             'https://www.cs.toronto.edu/~kriz/cifar-100-python.tar.gz',
             self.root, filename,
-            'eb9058c3a382ffc7106e4002c42a8d85'
+            '85cd44d02ba6437773c5bbd22e183051d648de2e7d6b014e1ef29b855ba677a7'
         )
         with tarfile.open(join(self.root, filename), 'r:gz') as tar:
-            tar.extractall(path=self.root)
+            safe_extractall(tar, self.root)
 
     def get_transform(self, mode='train'):
         mean = (0.0, 0.0, 0.0)
@@ -192,21 +197,32 @@ class ImagenetA(ClassShuffledDataset):
             i_arr = i_arr.reshape((i.size[1], i.size[0], 3))
         return Image.fromarray(i_arr)
 
-def check_integrity(fpath, md5):
+def check_integrity(fpath, sha256):
     if not isfile(fpath):
         return False
-    md5o = hashlib.md5()
+    h = hashlib.sha256()
     with open(fpath, 'rb') as f:
         # read in 1MB chunks
         for chunk in iter(lambda: f.read(1024 * 1024), b''):
-            md5o.update(chunk)
-    md5c = md5o.hexdigest()
-    if md5c != md5:
-        return False
-    return True
+            h.update(chunk)
+    return hmac.compare_digest(h.hexdigest(), sha256.lower())
 
-def download_url(url, root, filename, md5):
-    from six.moves import urllib
+def safe_extractall(tar, root):
+    root = os.path.realpath(root)
+    for member in tar.getmembers():
+        dest = os.path.realpath(join(root, member.name))
+        if os.path.commonpath([root, dest]) != root:
+            raise RuntimeError('Refusing to extract %r outside of %r' % (member.name, root))
+        if member.issym() or member.islnk() or member.isdev():
+            raise RuntimeError('Refusing to extract special member %r' % member.name)
+    if hasattr(tarfile, 'data_filter'):
+        tar.extractall(path=root, filter='data')
+    else:
+        tar.extractall(path=root)
+
+def download_url(url, root, filename, sha256):
+    if urllib.parse.urlparse(url).scheme != 'https':
+        raise ValueError('Refusing to download %r: only https URLs are allowed' % url)
 
     fpath = join(root, filename)
     try:
@@ -217,11 +233,17 @@ def download_url(url, root, filename, md5):
         else:
             raise
 
-    # downloads file
-    if not isfile(fpath) or not check_integrity(fpath, md5):
-        try:
-            urllib.request.urlretrieve(url, fpath)
-        except:
-            if url[:5] == 'https':
-                url = url.replace('https:', 'http:')
-                urllib.request.urlretrieve(url, fpath)
+    if check_integrity(fpath, sha256):
+        return
+
+    tmp_path = fpath + '.part'
+    try:
+        with urllib.request.urlopen(url) as response, open(tmp_path, 'wb') as out:
+            shutil.copyfileobj(response, out)
+        if not check_integrity(tmp_path, sha256):
+            raise RuntimeError(
+                'Downloaded file %r failed SHA-256 verification; refusing to use it' % fpath)
+        os.replace(tmp_path, fpath)
+    finally:
+        if isfile(tmp_path):
+            os.remove(tmp_path)
