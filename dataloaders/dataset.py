@@ -5,7 +5,7 @@ import errno
 import hashlib
 import numpy as np
 from os import makedirs
-from os.path import exists, expanduser, isfile, join
+from os.path import commonpath, exists, expanduser, isfile, join, realpath
 import pickle
 from PIL import Image
 from torch.utils.data import Dataset
@@ -52,7 +52,7 @@ class CIFAR100Loader(DatasetLoader):
             'eb9058c3a382ffc7106e4002c42a8d85'
         )
         with tarfile.open(join(self.root, filename), 'r:gz') as tar:
-            tar.extractall(path=self.root)
+            safe_extractall(tar, self.root)
 
     def get_transform(self, mode='train'):
         mean = (0.0, 0.0, 0.0)
@@ -204,6 +204,24 @@ def check_integrity(fpath, md5):
     if md5c != md5:
         return False
     return True
+
+def safe_extractall(tar, dest):
+    """Extract a tar archive, rejecting members that would write outside dest
+    (absolute paths, '..' components, symlinks/hardlinks, device nodes)."""
+    dest = realpath(dest)
+    members = []
+    for member in tar.getmembers():
+        if not (member.isfile() or member.isdir()):
+            raise ValueError('Refusing to extract unsupported tar member: %s' % member.name)
+        target = realpath(join(dest, member.name))
+        if commonpath([dest, target]) != dest:
+            raise ValueError('Refusing to extract tar member outside destination: %s' % member.name)
+        members.append(member)
+    if hasattr(tarfile, 'data_filter'):
+        tar.extractall(path=dest, members=members, filter='data')
+    else:
+        tar.extractall(path=dest, members=members)
+
 
 def download_url(url, root, filename, md5):
     from six.moves import urllib
