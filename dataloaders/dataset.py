@@ -12,6 +12,25 @@ from torch.utils.data import Dataset
 from torchvision import datasets, transforms
 import yaml
 
+# Only the globals needed to rebuild the numpy arrays inside a genuine CIFAR
+# pickle. Anything else (e.g. os.system via __reduce__) is rejected.
+_SAFE_PICKLE_GLOBALS = {
+    ('numpy', 'ndarray'),
+    ('numpy', 'dtype'),
+    ('numpy.core.multiarray', '_reconstruct'),
+    ('numpy._core.multiarray', '_reconstruct'),
+    ('_codecs', 'encode'),
+}
+
+class RestrictedUnpickler(pickle.Unpickler):
+    def find_class(self, module, name):
+        if (module, name) in _SAFE_PICKLE_GLOBALS:
+            return super().find_class(module, name)
+        raise pickle.UnpicklingError('forbidden global %s.%s in dataset file' % (module, name))
+
+def restricted_load(f, encoding='latin1'):
+    return RestrictedUnpickler(f, encoding=encoding).load()
+
 class DatasetLoader:
     def __init__(self, root):
         self.root = expanduser(root)
@@ -25,18 +44,26 @@ class CIFAR100Loader(DatasetLoader):
     num_cls = 100
     input_size = [32, 32, 3]
     base_folder = 'cifar-100-python'
+    file_md5 = {
+        'train': '16019d7e3df5f24257cddd939b257f8d',
+        'test': 'f0ef6b0ae62326f3e7ffdfab6717acfc',
+    }
     
     def load(self):
         train_path = join(self.root, self.base_folder, 'train')
         test_path = join(self.root, self.base_folder, 'test')
         if not exists(train_path) or not exists(test_path):
             self._download()
-        self.data['train'] = self._load_set(train_path)
-        self.data['test'] = self._load_set(test_path)
+        self.data['train'] = self._load_set(train_path, self.file_md5['train'])
+        self.data['test'] = self._load_set(test_path, self.file_md5['test'])
 
-    def _load_set(self, path):
+    def _load_set(self, path, md5):
+        if not check_integrity(path, md5):
+            raise RuntimeError('%s is missing or corrupted (checksum mismatch); refusing to load' % path)
         with open(path, 'rb') as f:
-            entry = pickle.load(f, encoding='latin1')
+            entry = restricted_load(f, encoding='latin1')
+        if not isinstance(entry, dict):
+            raise RuntimeError('%s has unexpected contents' % path)
         data = entry['data']
         targets = entry['labels' if 'labels' in entry else 'fine_labels']
         data = np.vstack(data).reshape(-1, self.input_size[2], self.input_size[0], self.input_size[1])
