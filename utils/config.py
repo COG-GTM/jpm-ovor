@@ -11,7 +11,7 @@ class Config(dict):
     def __init__(self, d=None, yaml_path=None, **kwargs):
         d = {} if d is None else dict(d)
         if yaml_path is not None:
-            d.update(**yaml.load(open(yaml_path, 'r'), Loader=yaml.Loader))
+            d.update(**yaml.safe_load(open(yaml_path, 'r')))
         if kwargs:
             d.update(**kwargs)
         for k, v in d.items():
