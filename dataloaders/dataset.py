@@ -70,9 +70,9 @@ class ImagenetRLoader(DatasetLoader):
     base_folder = 'imagenet-r'
     
     def load(self):
-        cfg = yaml.load(open('dataloaders/splits/imagenet-r_train.yaml', 'r'), Loader=yaml.Loader)
+        cfg = yaml.safe_load(open('dataloaders/splits/imagenet-r_train.yaml', 'r'))
         self.data['train'] = (np.asarray(cfg['data']), np.asarray(cfg['targets']))
-        cfg = yaml.load(open('dataloaders/splits/imagenet-r_test.yaml', 'r'), Loader=yaml.Loader)
+        cfg = yaml.safe_load(open('dataloaders/splits/imagenet-r_test.yaml', 'r'))
         self.data['test'] = (np.asarray(cfg['data']), np.asarray(cfg['targets']))
 
     def get_transform(self, mode='train'):

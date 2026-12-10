@@ -11,7 +11,7 @@ class Config(dict):
     def __init__(self, d=None, yaml_path=None, **kwargs):
         d = {} if d is None else dict(d)
         if yaml_path is not None:
-            d.update(**yaml.load(open(yaml_path, 'r'), Loader=yaml.Loader))
+            d.update(**yaml.safe_load(open(yaml_path, 'r')))
         if kwargs:
             d.update(**kwargs)
         for k, v in d.items():
@@ -42,7 +42,12 @@ class Config(dict):
         return super().pop(k, d)
     
     def to_dict(self):
-        return {k: v.to_dict() if isinstance(v, Config) else v for k, v in self.__dict__.items()}
+        return {
+            k: v.to_dict() if isinstance(v, Config)
+            else [x.to_dict() if isinstance(x, Config) else x for x in v] if isinstance(v, list)
+            else v
+            for k, v in self.__dict__.items()
+        }
 
     def dump(self, path=None):
         if path is None:
