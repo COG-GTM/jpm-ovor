@@ -264,6 +264,8 @@ def download_url(url, root, filename, sha256):
     try:
         # write through the mkstemp fd so the temp path is never reopened (no symlink swap)
         with fdopen(fd, 'wb') as out, urllib.request.urlopen(url) as resp:
+            if not resp.geturl().startswith('https://'):
+                raise ValueError('Refusing non-HTTPS redirect to {}'.format(resp.geturl()))
             shutil.copyfileobj(resp, out)
             current_umask = umask(0)
             umask(current_umask)
