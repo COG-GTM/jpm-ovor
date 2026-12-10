@@ -5,10 +5,11 @@ import errno
 import hashlib
 import io
 import numpy as np
-from os import makedirs, remove
+from os import close, makedirs, remove, replace
 from os.path import commonpath, expanduser, isfile, join, realpath
 import pickle
 import tarfile
+import tempfile
 from PIL import Image
 from torch.utils.data import Dataset
 from torchvision import datasets, transforms
@@ -258,7 +259,13 @@ def download_url(url, root, filename, sha256):
 
     if check_integrity(fpath, sha256):
         return
-    urllib.request.urlretrieve(url, fpath)
-    if not check_integrity(fpath, sha256):
-        remove(fpath)
-        raise RuntimeError('SHA-256 mismatch for downloaded file {}; file removed'.format(fpath))
+    fd, tmp_path = tempfile.mkstemp(dir=root, prefix=filename + '.', suffix='.part')
+    close(fd)
+    try:
+        urllib.request.urlretrieve(url, tmp_path)
+        if not check_integrity(tmp_path, sha256):
+            raise RuntimeError('SHA-256 mismatch for download of {}; file removed'.format(url))
+        replace(tmp_path, fpath)
+    finally:
+        if isfile(tmp_path):
+            remove(tmp_path)
