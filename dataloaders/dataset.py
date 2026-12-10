@@ -5,7 +5,7 @@ import errno
 import hashlib
 import io
 import numpy as np
-from os import fdopen, makedirs, remove, replace
+from os import fchmod, fdopen, makedirs, remove, replace, umask
 from os.path import commonpath, expanduser, isfile, join, realpath
 import pickle
 import shutil
@@ -265,6 +265,9 @@ def download_url(url, root, filename, sha256):
         # write through the mkstemp fd so the temp path is never reopened (no symlink swap)
         with fdopen(fd, 'wb') as out, urllib.request.urlopen(url) as resp:
             shutil.copyfileobj(resp, out)
+            current_umask = umask(0)
+            umask(current_umask)
+            fchmod(out.fileno(), 0o666 & ~current_umask)
         if not check_integrity(tmp_path, sha256):
             raise RuntimeError('SHA-256 mismatch for download of {}; file removed'.format(url))
         replace(tmp_path, fpath)
