@@ -6,7 +6,7 @@ import hashlib
 import io
 import numpy as np
 from os import makedirs, remove
-from os.path import abspath, commonpath, expanduser, isfile, join
+from os.path import commonpath, expanduser, isfile, join, realpath
 import pickle
 import tarfile
 from PIL import Image
@@ -223,7 +223,7 @@ def check_integrity(fpath, sha256):
     return h.hexdigest() == sha256
 
 def safe_extract_tar(fpath, root, sha256):
-    root = abspath(root)
+    root = realpath(root)
     with open(fpath, 'rb') as f:
         raw = f.read()
     if hashlib.sha256(raw).hexdigest() != sha256:
@@ -231,7 +231,7 @@ def safe_extract_tar(fpath, root, sha256):
     with tarfile.open(fileobj=io.BytesIO(raw), mode='r:gz') as tar:
         members = tar.getmembers()
         for member in members:
-            target = abspath(join(root, member.name))
+            target = realpath(join(root, member.name))
             if member.name.startswith(('/', '\\')) or '..' in member.name.replace('\\', '/').split('/') \
                     or commonpath([root, target]) != root:
                 raise RuntimeError('Unsafe path in archive: {}'.format(member.name))
