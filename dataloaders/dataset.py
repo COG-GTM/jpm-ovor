@@ -11,8 +11,8 @@ from os.path import commonpath, expanduser, isfile, join, realpath
 import pickle
 import shutil
 import tarfile
-import tempfile
 import urllib.request
+import uuid
 from PIL import Image
 from torch.utils.data import Dataset
 from torchvision import datasets, transforms
@@ -267,13 +267,13 @@ def download_url(url, root, filename, sha256):
 
     if check_integrity(fpath, sha256):
         return
-    fd, tmp_path = tempfile.mkstemp(dir=root, prefix=filename + '.', suffix='.part')
+    tmp_path = join(root, '{}.{}.part'.format(filename, uuid.uuid4().hex))
+    # O_EXCL like mkstemp, but mode 0o666 so the kernel applies the caller's umask
+    fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_BINARY', 0), 0o666)
     try:
-        # write through the mkstemp fd so the temp path is never reopened (no symlink swap)
+        # write through the O_EXCL fd so the temp path is never reopened (no symlink swap)
         with fdopen(fd, 'wb') as out, urllib.request.build_opener(HTTPSOnlyRedirectHandler).open(url) as resp:
             shutil.copyfileobj(resp, out)
-            if hasattr(os, 'fchmod'):
-                os.fchmod(out.fileno(), 0o644)
         if not check_integrity(tmp_path, sha256):
             raise RuntimeError('SHA-256 mismatch for download of {}; file removed'.format(url))
         replace(tmp_path, fpath)
