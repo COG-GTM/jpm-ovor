@@ -5,9 +5,10 @@ import errno
 import hashlib
 import io
 import numpy as np
-from os import close, makedirs, remove, replace
+from os import fdopen, makedirs, remove, replace
 from os.path import commonpath, expanduser, isfile, join, realpath
 import pickle
+import shutil
 import tarfile
 import tempfile
 from PIL import Image
@@ -260,9 +261,10 @@ def download_url(url, root, filename, sha256):
     if check_integrity(fpath, sha256):
         return
     fd, tmp_path = tempfile.mkstemp(dir=root, prefix=filename + '.', suffix='.part')
-    close(fd)
     try:
-        urllib.request.urlretrieve(url, tmp_path)
+        # write through the mkstemp fd so the temp path is never reopened (no symlink swap)
+        with fdopen(fd, 'wb') as out, urllib.request.urlopen(url) as resp:
+            shutil.copyfileobj(resp, out)
         if not check_integrity(tmp_path, sha256):
             raise RuntimeError('SHA-256 mismatch for download of {}; file removed'.format(url))
         replace(tmp_path, fpath)
