@@ -3,6 +3,7 @@
 
 import errno
 import hashlib
+import io
 import numpy as np
 from os import makedirs, remove
 from os.path import abspath, commonpath, expanduser, isfile, join
@@ -44,10 +45,11 @@ class CIFAR100Loader(DatasetLoader):
         self.data['test'] = self._load_set(test_path, self.file_sha256['test'])
 
     def _load_set(self, path, sha256):
-        if not check_integrity(path, sha256):
-            raise RuntimeError('Integrity check failed for {}; refusing to unpickle it'.format(path))
         with open(path, 'rb') as f:
-            entry = RestrictedUnpickler(f, encoding='latin1').load()
+            raw = f.read()
+        if hashlib.sha256(raw).hexdigest() != sha256:
+            raise RuntimeError('Integrity check failed for {}; refusing to unpickle it'.format(path))
+        entry = RestrictedUnpickler(io.BytesIO(raw), encoding='latin1').load()
         data = entry['data']
         targets = entry['labels' if 'labels' in entry else 'fine_labels']
         data = np.vstack(data).reshape(-1, self.input_size[2], self.input_size[0], self.input_size[1])
@@ -56,7 +58,7 @@ class CIFAR100Loader(DatasetLoader):
 
     def _download(self):
         download_url(self.url, self.root, self.filename, self.archive_sha256)
-        safe_extract_tar(join(self.root, self.filename), self.root)
+        safe_extract_tar(join(self.root, self.filename), self.root, self.archive_sha256)
 
     def get_transform(self, mode='train'):
         mean = (0.0, 0.0, 0.0)
@@ -220,9 +222,13 @@ def check_integrity(fpath, sha256):
             h.update(chunk)
     return h.hexdigest() == sha256
 
-def safe_extract_tar(fpath, root):
+def safe_extract_tar(fpath, root, sha256):
     root = abspath(root)
-    with tarfile.open(fpath, 'r:gz') as tar:
+    with open(fpath, 'rb') as f:
+        raw = f.read()
+    if hashlib.sha256(raw).hexdigest() != sha256:
+        raise RuntimeError('SHA-256 mismatch for archive {}; refusing to extract it'.format(fpath))
+    with tarfile.open(fileobj=io.BytesIO(raw), mode='r:gz') as tar:
         members = tar.getmembers()
         for member in members:
             target = abspath(join(root, member.name))
