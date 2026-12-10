@@ -6,7 +6,7 @@ import hashlib
 import io
 import numpy as np
 import os
-from os import fdopen, makedirs, remove, replace, umask
+from os import fdopen, makedirs, remove, replace
 from os.path import commonpath, expanduser, isfile, join, realpath
 import pickle
 import shutil
@@ -273,9 +273,7 @@ def download_url(url, root, filename, sha256):
         with fdopen(fd, 'wb') as out, urllib.request.build_opener(HTTPSOnlyRedirectHandler).open(url) as resp:
             shutil.copyfileobj(resp, out)
             if hasattr(os, 'fchmod'):
-                current_umask = umask(0)
-                umask(current_umask)
-                os.fchmod(out.fileno(), 0o666 & ~current_umask)
+                os.fchmod(out.fileno(), 0o644)
         if not check_integrity(tmp_path, sha256):
             raise RuntimeError('SHA-256 mismatch for download of {}; file removed'.format(url))
         replace(tmp_path, fpath)
