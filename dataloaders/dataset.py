@@ -12,6 +12,7 @@ import pickle
 import shutil
 import tarfile
 import tempfile
+import urllib.request
 from PIL import Image
 from torch.utils.data import Dataset
 from torchvision import datasets, transforms
@@ -245,9 +246,14 @@ def safe_extract_tar(fpath, root, sha256):
         else:
             tar.extractall(path=root, members=members)
 
-def download_url(url, root, filename, sha256):
-    from six.moves import urllib
+class HTTPSOnlyRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not newurl.startswith('https://'):
+            raise ValueError('Refusing non-HTTPS redirect to {}'.format(newurl))
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
 
+
+def download_url(url, root, filename, sha256):
     if not url.startswith('https://'):
         raise ValueError('Refusing to download over a non-HTTPS URL: {}'.format(url))
     fpath = join(root, filename)
@@ -264,9 +270,7 @@ def download_url(url, root, filename, sha256):
     fd, tmp_path = tempfile.mkstemp(dir=root, prefix=filename + '.', suffix='.part')
     try:
         # write through the mkstemp fd so the temp path is never reopened (no symlink swap)
-        with fdopen(fd, 'wb') as out, urllib.request.urlopen(url) as resp:
-            if not resp.geturl().startswith('https://'):
-                raise ValueError('Refusing non-HTTPS redirect to {}'.format(resp.geturl()))
+        with fdopen(fd, 'wb') as out, urllib.request.build_opener(HTTPSOnlyRedirectHandler).open(url) as resp:
             shutil.copyfileobj(resp, out)
             if hasattr(os, 'fchmod'):
                 current_umask = umask(0)
