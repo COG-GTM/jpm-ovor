@@ -4,9 +4,10 @@
 import errno
 import hashlib
 import numpy as np
-from os import makedirs
-from os.path import exists, expanduser, isfile, join
+from os import makedirs, remove
+from os.path import abspath, commonpath, expanduser, isfile, join
 import pickle
+import tarfile
 from PIL import Image
 from torch.utils.data import Dataset
 from torchvision import datasets, transforms
@@ -25,18 +26,28 @@ class CIFAR100Loader(DatasetLoader):
     num_cls = 100
     input_size = [32, 32, 3]
     base_folder = 'cifar-100-python'
-    
+    url = 'https://www.cs.toronto.edu/~kriz/cifar-100-python.tar.gz'
+    filename = 'cifar-100-python.tar.gz'
+    archive_sha256 = '85cd44d02ba6437773c5bbd22e183051d648de2e7d6b014e1ef29b855ba677a7'
+    file_sha256 = {
+        'train': '735e79b04f092ca3d2e6d07f368c0a7d70d48c48d28865950cc24454cf45129b',
+        'test': '4b67687d9933c4db8f0831104447f15b93774f4f464bd0516f0f0f2ac83b7864',
+    }
+
     def load(self):
         train_path = join(self.root, self.base_folder, 'train')
         test_path = join(self.root, self.base_folder, 'test')
-        if not exists(train_path) or not exists(test_path):
+        if not check_integrity(train_path, self.file_sha256['train']) or \
+                not check_integrity(test_path, self.file_sha256['test']):
             self._download()
-        self.data['train'] = self._load_set(train_path)
-        self.data['test'] = self._load_set(test_path)
+        self.data['train'] = self._load_set(train_path, self.file_sha256['train'])
+        self.data['test'] = self._load_set(test_path, self.file_sha256['test'])
 
-    def _load_set(self, path):
+    def _load_set(self, path, sha256):
+        if not check_integrity(path, sha256):
+            raise RuntimeError('Integrity check failed for {}; refusing to unpickle it'.format(path))
         with open(path, 'rb') as f:
-            entry = pickle.load(f, encoding='latin1')
+            entry = RestrictedUnpickler(f, encoding='latin1').load()
         data = entry['data']
         targets = entry['labels' if 'labels' in entry else 'fine_labels']
         data = np.vstack(data).reshape(-1, self.input_size[2], self.input_size[0], self.input_size[1])
@@ -44,15 +55,8 @@ class CIFAR100Loader(DatasetLoader):
         return np.asarray(data), np.asarray(targets)
 
     def _download(self):
-        import tarfile
-        filename = 'cifar-100-python.tar.gz'
-        download_url(
-            'https://www.cs.toronto.edu/~kriz/cifar-100-python.tar.gz',
-            self.root, filename,
-            'eb9058c3a382ffc7106e4002c42a8d85'
-        )
-        with tarfile.open(join(self.root, filename), 'r:gz') as tar:
-            tar.extractall(path=self.root)
+        download_url(self.url, self.root, self.filename, self.archive_sha256)
+        safe_extract_tar(join(self.root, self.filename), self.root)
 
     def get_transform(self, mode='train'):
         mean = (0.0, 0.0, 0.0)
@@ -192,22 +196,51 @@ class ImagenetA(ClassShuffledDataset):
             i_arr = i_arr.reshape((i.size[1], i.size[0], 3))
         return Image.fromarray(i_arr)
 
-def check_integrity(fpath, md5):
+class RestrictedUnpickler(pickle.Unpickler):
+    """Unpickler that only allows the numpy types needed to rebuild CIFAR arrays."""
+    allowed_globals = {
+        ('numpy.core.multiarray', '_reconstruct'),
+        ('numpy._core.multiarray', '_reconstruct'),
+        ('numpy', 'ndarray'),
+        ('numpy', 'dtype'),
+    }
+
+    def find_class(self, module, name):
+        if (module, name) in self.allowed_globals:
+            return super().find_class(module, name)
+        raise pickle.UnpicklingError('Forbidden global during unpickling: {}.{}'.format(module, name))
+
+def check_integrity(fpath, sha256):
     if not isfile(fpath):
         return False
-    md5o = hashlib.md5()
+    h = hashlib.sha256()
     with open(fpath, 'rb') as f:
         # read in 1MB chunks
         for chunk in iter(lambda: f.read(1024 * 1024), b''):
-            md5o.update(chunk)
-    md5c = md5o.hexdigest()
-    if md5c != md5:
-        return False
-    return True
+            h.update(chunk)
+    return h.hexdigest() == sha256
 
-def download_url(url, root, filename, md5):
+def safe_extract_tar(fpath, root):
+    root = abspath(root)
+    with tarfile.open(fpath, 'r:gz') as tar:
+        members = tar.getmembers()
+        for member in members:
+            target = abspath(join(root, member.name))
+            if member.name.startswith(('/', '\\')) or '..' in member.name.replace('\\', '/').split('/') \
+                    or commonpath([root, target]) != root:
+                raise RuntimeError('Unsafe path in archive: {}'.format(member.name))
+            if not (member.isfile() or member.isdir()):
+                raise RuntimeError('Unsupported member type in archive: {}'.format(member.name))
+        if hasattr(tarfile, 'data_filter'):
+            tar.extractall(path=root, members=members, filter='data')
+        else:
+            tar.extractall(path=root, members=members)
+
+def download_url(url, root, filename, sha256):
     from six.moves import urllib
 
+    if not url.startswith('https://'):
+        raise ValueError('Refusing to download over a non-HTTPS URL: {}'.format(url))
     fpath = join(root, filename)
     try:
         makedirs(root)
@@ -217,11 +250,9 @@ def download_url(url, root, filename, md5):
         else:
             raise
 
-    # downloads file
-    if not isfile(fpath) or not check_integrity(fpath, md5):
-        try:
-            urllib.request.urlretrieve(url, fpath)
-        except:
-            if url[:5] == 'https':
-                url = url.replace('https:', 'http:')
-                urllib.request.urlretrieve(url, fpath)
+    if check_integrity(fpath, sha256):
+        return
+    urllib.request.urlretrieve(url, fpath)
+    if not check_integrity(fpath, sha256):
+        remove(fpath)
+        raise RuntimeError('SHA-256 mismatch for downloaded file {}; file removed'.format(fpath))
